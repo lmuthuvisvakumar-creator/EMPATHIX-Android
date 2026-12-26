@@ -28,11 +28,20 @@ public class MainActivity extends Activity {
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
+
+        // JavaScript Support
         settings.setJavaScriptEnabled(true);
+
+        // DOM Storage Support
         settings.setDomStorageEnabled(true);
 
+        // Audio Playback Support
+        settings.setMediaPlaybackRequiresUserGesture(false);
+
+        // WebView Navigation
         webView.setWebViewClient(new WebViewClient());
 
+        // Camera and Web Permissions
         webView.setWebChromeClient(new WebChromeClient() {
 
             @Override
@@ -49,6 +58,7 @@ public class MainActivity extends Activity {
                 boolean cameraRequested = false;
 
                 for (String resource : request.getResources()) {
+
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
                         cameraRequested = true;
                     } else {
@@ -70,6 +80,7 @@ public class MainActivity extends Activity {
                     });
 
                 } else {
+
                     pendingRequest = request;
 
                     requestPermissions(
@@ -81,12 +92,14 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPermissionRequestCanceled(PermissionRequest request) {
+
                 if (pendingRequest == request) {
                     pendingRequest = null;
                 }
             }
         });
 
+        // Load EMPATHIX Website
         webView.loadUrl(
             "https://empathy-app-1.onrender.com/"
         );
@@ -98,6 +111,7 @@ public class MainActivity extends Activity {
         String[] permissions,
         int[] grantResults
     ) {
+
         super.onRequestPermissionsResult(
             requestCode, permissions, grantResults
         );
@@ -114,6 +128,7 @@ public class MainActivity extends Activity {
                     });
 
                 } else {
+
                     pendingRequest.deny();
                 }
 
@@ -124,7 +139,8 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView.canGoBack()) {
+
+        if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
             super.onBackPressed();
@@ -133,6 +149,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+
         if (pendingRequest != null) {
             pendingRequest.deny();
             pendingRequest = null;
@@ -140,6 +157,7 @@ public class MainActivity extends Activity {
 
         if (webView != null) {
             webView.destroy();
+            webView = null;
         }
 
         super.onDestroy();
