@@ -1,12 +1,10 @@
-
 package com.empathix.app;
 
 import android.app.Activity;
 import android.os.Bundle;
-import android.content.pm.PackageManager;
 import android.Manifest;
+import android.content.pm.PackageManager;
 import android.net.Uri;
-
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebChromeClient;
@@ -17,7 +15,6 @@ public class MainActivity extends Activity {
 
     private WebView webView;
     private PermissionRequest pendingRequest;
-
     private static final int CAMERA_PERMISSION_CODE = 100;
 
     @Override
@@ -28,20 +25,12 @@ public class MainActivity extends Activity {
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
-
-        // JavaScript Support
         settings.setJavaScriptEnabled(true);
-
-        // DOM Storage Support
         settings.setDomStorageEnabled(true);
-
-        // Audio Playback Support
         settings.setMediaPlaybackRequiresUserGesture(false);
 
-        // WebView Navigation
         webView.setWebViewClient(new WebViewClient());
 
-        // Camera and Web Permissions
         webView.setWebChromeClient(new WebChromeClient() {
 
             @Override
@@ -58,7 +47,6 @@ public class MainActivity extends Activity {
                 boolean cameraRequested = false;
 
                 for (String resource : request.getResources()) {
-
                     if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
                         cameraRequested = true;
                     } else {
@@ -80,7 +68,6 @@ public class MainActivity extends Activity {
                     });
 
                 } else {
-
                     pendingRequest = request;
 
                     requestPermissions(
@@ -92,17 +79,13 @@ public class MainActivity extends Activity {
 
             @Override
             public void onPermissionRequestCanceled(PermissionRequest request) {
-
                 if (pendingRequest == request) {
                     pendingRequest = null;
                 }
             }
         });
 
-        // Load EMPATHIX Website
-        webView.loadUrl(
-            "https://empathy-app-1.onrender.com/"
-        );
+        webView.loadUrl("https://empathy-app-1.onrender.com/");
     }
 
     @Override
@@ -111,35 +94,27 @@ public class MainActivity extends Activity {
         String[] permissions,
         int[] grantResults
     ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 
-        super.onRequestPermissionsResult(
-            requestCode, permissions, grantResults
-        );
+        if (requestCode == CAMERA_PERMISSION_CODE && pendingRequest != null) {
 
-        if (requestCode == CAMERA_PERMISSION_CODE) {
+            if (grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
 
-            if (pendingRequest != null) {
+                pendingRequest.grant(new String[]{
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                });
 
-                if (grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-
-                    pendingRequest.grant(new String[]{
-                        PermissionRequest.RESOURCE_VIDEO_CAPTURE
-                    });
-
-                } else {
-
-                    pendingRequest.deny();
-                }
-
-                pendingRequest = null;
+            } else {
+                pendingRequest.deny();
             }
+
+            pendingRequest = null;
         }
     }
 
     @Override
     public void onBackPressed() {
-
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
@@ -149,7 +124,6 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-
         if (pendingRequest != null) {
             pendingRequest.deny();
             pendingRequest = null;
