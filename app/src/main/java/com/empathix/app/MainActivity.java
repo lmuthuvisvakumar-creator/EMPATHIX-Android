@@ -1,4 +1,3 @@
-
 package com.empathix.app;
 
 import android.app.Activity;
