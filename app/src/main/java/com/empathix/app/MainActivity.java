@@ -1,17 +1,16 @@
+
 package com.empathix.app;
 
 import android.app.Activity;
 import android.os.Bundle;
 import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-import android.Manifest;
-import android.content.Intent;
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.Manifest;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.Uri;
-import android.speech.RecognizerIntent;
-import android.speech.SpeechRecognizer;
-import android.speech.RecognitionListener;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebChromeClient;
@@ -19,61 +18,37 @@ import android.webkit.WebSettings;
 import android.webkit.PermissionRequest;
 import android.widget.Toast;
 
-import org.json.JSONObject;
-
-import java.util.ArrayList;
-import java.util.Locale;
-
 public class MainActivity extends Activity {
 
     private WebView webView;
     private PermissionRequest pendingRequest;
-    private SpeechRecognizer speechRecognizer;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-
-    private boolean isResumed = false;
-    private boolean isListening = false;
-    private boolean pageLoaded = false;
-
-    private String pendingVoiceCommand = null;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
 
     private static final int CAMERA_PERMISSION_CODE = 100;
-    private static final int MICROPHONE_PERMISSION_CODE = 101;
-
-    private final Runnable restartRunnable = new Runnable() {
-        @Override
-        public void run() {
-            startListeningNow();
-        }
-    };
+    private static final String WEBSITE_URL =
+        "https://empathy-app-1.onrender.com/";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        audioManager = (AudioManager)
+            getSystemService(Context.AUDIO_SERVICE);
+
         webView = new WebView(this);
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
+
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+
+        // Allow website audio without requiring a user gesture.
         settings.setMediaPlaybackRequiresUserGesture(false);
 
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-
-                pageLoaded = true;
-
-                if (pendingVoiceCommand != null) {
-                    String command = pendingVoiceCommand;
-                    pendingVoiceCommand = null;
-                    sendVoiceCommand(command);
-                }
-            }
-        });
+        webView.setWebViewClient(new WebViewClient());
 
         webView.setWebChromeClient(new WebChromeClient() {
 
@@ -85,12 +60,16 @@ public class MainActivity extends Activity {
                 if (origin == null ||
                     !"https".equals(origin.getScheme()) ||
                     !"empathy-app-1.onrender.com".equals(origin.getHost())) {
+
                     request.deny();
                     return;
                 }
 
                 for (String resource : request.getResources()) {
-                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+
+                    if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                        .equals(resource)) {
+
                         request.deny();
                         return;
                     }
@@ -99,221 +78,108 @@ public class MainActivity extends Activity {
                 if (checkSelfPermission(Manifest.permission.CAMERA)
                     == PackageManager.PERMISSION_GRANTED) {
 
-                    request.grant(new String[]{
+                    request.grant(new String[] {
                         PermissionRequest.RESOURCE_VIDEO_CAPTURE
                     });
 
                 } else {
+
                     pendingRequest = request;
 
                     requestPermissions(
-                        new String[]{Manifest.permission.CAMERA},
+                        new String[] { Manifest.permission.CAMERA },
                         CAMERA_PERMISSION_CODE
                     );
                 }
             }
 
             @Override
-            public void onPermissionRequestCanceled(PermissionRequest request) {
+            public void onPermissionRequestCanceled(
+                PermissionRequest request) {
+
                 if (pendingRequest == request) {
                     pendingRequest = null;
                 }
             }
         });
 
-        webView.loadUrl("https://empathy-app-1.onrender.com/");
+        webView.loadUrl(WEBSITE_URL);
+    }
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            == PackageManager.PERMISSION_GRANTED) {
+    private void requestAudioFocus() {
 
-            startVoiceNavigation();
+        if (audioManager == null) return;
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+
+            AudioAttributes attributes =
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(
+                        AudioAttributes.CONTENT_TYPE_SPEECH
+                    )
+                    .build();
+
+            audioFocusRequest =
+                new AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+                .setAudioAttributes(attributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setOnAudioFocusChangeListener(
+                    focusChange -> { }
+                )
+                .build();
+
+            audioManager.requestAudioFocus(audioFocusRequest);
 
         } else {
 
-            requestPermissions(
-                new String[]{Manifest.permission.RECORD_AUDIO},
-                MICROPHONE_PERMISSION_CODE
+            audioManager.requestAudioFocus(
+                null,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
             );
         }
     }
 
-    private void startVoiceNavigation() {
+    private void releaseAudioFocus() {
 
-        if (speechRecognizer != null) {
-            scheduleRestart(500);
-            return;
-        }
+        if (audioManager == null) return;
 
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(
-                this,
-                "Speech Recognition is not available",
-                Toast.LENGTH_LONG
-            ).show();
-            return;
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
 
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
-
-        speechRecognizer.setRecognitionListener(new RecognitionListener() {
-
-            @Override
-            public void onResults(Bundle results) {
-
-                isListening = false;
-
-                ArrayList<String> matches =
-                    results.getStringArrayList(
-                        SpeechRecognizer.RESULTS_RECOGNITION
-                    );
-
-                if (matches != null && !matches.isEmpty()) {
-                    sendVoiceCommand(matches.get(0));
-                }
-
-                scheduleRestart(700);
+            if (audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(
+                    audioFocusRequest
+                );
             }
 
-            @Override
-            public void onError(int error) {
+        } else {
 
-                isListening = false;
-
-                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ||
-                    error == SpeechRecognizer.ERROR_CLIENT) {
-                    return;
-                }
-
-                scheduleRestart(1500);
-            }
-
-            @Override
-            public void onReadyForSpeech(Bundle params) {}
-
-            @Override
-            public void onBeginningOfSpeech() {}
-
-            @Override
-            public void onRmsChanged(float rmsdB) {}
-
-            @Override
-            public void onBufferReceived(byte[] buffer) {}
-
-            @Override
-            public void onEndOfSpeech() {}
-
-            @Override
-            public void onPartialResults(Bundle partialResults) {}
-
-            @Override
-            public void onEvent(int eventType, Bundle params) {}
-        });
-
-        scheduleRestart(500);
-    }
-
-    private void scheduleRestart(long delay) {
-
-        if (!isResumed || speechRecognizer == null) {
-            return;
+            audioManager.abandonAudioFocus(null);
         }
-
-        handler.removeCallbacks(restartRunnable);
-        handler.postDelayed(restartRunnable, delay);
-    }
-
-    private void startListeningNow() {
-
-        if (!isResumed ||
-            speechRecognizer == null ||
-            isListening ||
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-                != PackageManager.PERMISSION_GRANTED) {
-            return;
-        }
-
-        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-            RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-        );
-
-        intent.putExtra(
-            RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE,
-            Locale.getDefault().toLanguageTag()
-        );
-
-        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-
-        // Language detection support on Android 14 and above.
-        if (Build.VERSION.SDK_INT >= 34) {
-            intent.putExtra(
-                "android.speech.extra.ENABLE_LANGUAGE_DETECTION",
-                true
-            );
-
-            intent.putExtra(
-                "android.speech.extra.ENABLE_LANGUAGE_SWITCH",
-                true
-            );
-        }
-
-        try {
-            isListening = true;
-            speechRecognizer.startListening(intent);
-
-        } catch (Exception e) {
-            isListening = false;
-            scheduleRestart(2000);
-        }
-    }
-
-    private void sendVoiceCommand(String command) {
-
-        if (webView == null || command == null) {
-            return;
-        }
-
-        if (!pageLoaded) {
-            pendingVoiceCommand = command;
-            return;
-        }
-
-        String safeCommand = JSONObject.quote(command);
-
-        String javascript =
-            "if (typeof window.handleVoiceCommand === 'function') {" +
-            "window.handleVoiceCommand(" + safeCommand + ");" +
-            "}";
-
-        webView.evaluateJavascript(javascript, null);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
 
-        isResumed = true;
+        requestAudioFocus();
 
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
-            == PackageManager.PERMISSION_GRANTED) {
-
-            startVoiceNavigation();
+        if (webView != null) {
+            webView.onResume();
         }
     }
 
     @Override
     protected void onPause() {
 
-        isResumed = false;
-
-        handler.removeCallbacks(restartRunnable);
-
-        if (speechRecognizer != null) {
-            isListening = false;
-            speechRecognizer.cancel();
+        if (webView != null) {
+            webView.onPause();
         }
+
+        releaseAudioFocus();
 
         super.onPause();
     }
@@ -324,42 +190,35 @@ public class MainActivity extends Activity {
         String[] permissions,
         int[] grantResults
     ) {
+
         super.onRequestPermissionsResult(
             requestCode,
             permissions,
             grantResults
         );
 
-        if (requestCode == CAMERA_PERMISSION_CODE && pendingRequest != null) {
+        if (requestCode == CAMERA_PERMISSION_CODE &&
+            pendingRequest != null) {
 
             if (grantResults.length > 0 &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED) {
 
-                pendingRequest.grant(new String[]{
+                pendingRequest.grant(new String[] {
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE
                 });
 
             } else {
+
                 pendingRequest.deny();
+
+                Toast.makeText(
+                    this,
+                    "Camera permission denied",
+                    Toast.LENGTH_SHORT
+                ).show();
             }
 
             pendingRequest = null;
-        }
-
-        if (requestCode == MICROPHONE_PERMISSION_CODE) {
-
-            if (grantResults.length > 0 &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-
-                startVoiceNavigation();
-
-            } else {
-                Toast.makeText(
-                    this,
-                    "Microphone permission is required for voice navigation",
-                    Toast.LENGTH_LONG
-                ).show();
-            }
         }
     }
 
@@ -376,16 +235,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
 
-        handler.removeCallbacksAndMessages(null);
+        releaseAudioFocus();
 
         if (pendingRequest != null) {
             pendingRequest.deny();
             pendingRequest = null;
-        }
-
-        if (speechRecognizer != null) {
-            speechRecognizer.destroy();
-            speechRecognizer = null;
         }
 
         if (webView != null) {
